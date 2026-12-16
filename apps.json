@@ -118,5 +118,17 @@
     "size_mb": 50.08,
     "icon": "/icons/uz.allplay.app.png",
     "screenshots": []
+  },
+  {
+    "name": "Activity Manager",
+    "package_name": "com.activitymanager",
+    "version": "5.6.0",
+    "version_code": 570,
+    "description": "Browse installed applications and launch their available activities.",
+    "apk_file": "com.activitymanager_570.apk",
+    "apk_url": "https://github.com/abdulahad17dev/leapmarket-apps/releases/download/apps/com.activitymanager_570.apk",
+    "size_mb": 5.34,
+    "icon": "/icons/com.activitymanager.png",
+    "screenshots": []
   }
 ]

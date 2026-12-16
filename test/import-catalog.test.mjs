@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, basename } from 'node:path';
 import { importCatalog } from '../import-catalog.mjs';
+import { createMarketServer } from '../server.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'redmarket-import-'));
@@ -63,5 +64,44 @@ test('corrupt bundled APK leaves the original catalog untouched', async t => {
   const before = await readFile(f.file, 'utf8');
   await writeFile(join(f.seed, 'apks', 'maps.apk'), 'corrupt data');
   await assert.rejects(importCatalog(f.seed, f.data, f.manifest), /integrity mismatch/);
+  assert.equal(await readFile(f.file, 'utf8'), before);
+});
+
+test('explicit removal preserves other apps and blocks the APK download route', async t => {
+  const f = await fixture(t);
+  await importCatalog(f.seed, f.data, f.manifest);
+  const original = JSON.parse(await readFile(f.file));
+  // The unrelated app needs no public assets in this fixture.
+  original.apps[0].icon = ''; original.apps[0].apk_url = '';
+  await writeFile(f.file, JSON.stringify(original));
+  await writeFile(f.manifest, JSON.stringify([{ id: 'remove-maps-one', action: 'remove',
+    package_name: f.app.package_name, sha256: f.app.sha256 }]));
+  await importCatalog(f.seed, f.data, f.manifest);
+  const state = JSON.parse(await readFile(f.file));
+  assert.deepEqual(state.apps, original.apps.filter(app => app.package_name !== f.app.package_name));
+  assert.deepEqual(state.trash, [...original.trash, f.app]);
+  assert.deepEqual(state.custom, original.custom);
+  assert.equal(state.revision, original.revision + 1);
+  const server = await createMarketServer(f.seed, f.data);
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    assert.equal((await fetch(base + f.app.apk_url)).status, 404);
+    assert.deepEqual(await (await fetch(base + '/apps.json')).json(), state.apps);
+  } finally {
+    server.closeAllConnections(); await new Promise(done => server.close(done));
+  }
+  await importCatalog(f.seed, f.data, f.manifest);
+  assert.deepEqual(JSON.parse(await readFile(f.file)), state);
+});
+
+test('removal refuses a different APK and leaves the catalog untouched', async t => {
+  const f = await fixture(t);
+  f.original.apps.push({ ...f.app, sha256: 'b'.repeat(64) });
+  await writeFile(f.file, JSON.stringify(f.original));
+  await writeFile(f.manifest, JSON.stringify([{ id: 'remove-maps-two', action: 'remove',
+    package_name: f.app.package_name, sha256: f.app.sha256 }]));
+  const before = await readFile(f.file, 'utf8');
+  await assert.rejects(importCatalog(f.seed, f.data, f.manifest), /identity mismatch/);
   assert.equal(await readFile(f.file, 'utf8'), before);
 });

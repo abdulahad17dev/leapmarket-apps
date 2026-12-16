@@ -1,5 +1,5 @@
-// Explicit, one-time additions delivered with a server release. Existing apps
-// and deleted entries remain authoritative; never replace the volume catalog.
+// Explicit, one-time catalog changes delivered with a server release.
+// Existing entries remain authoritative except for an exact requested removal.
 import { createReadStream } from 'node:fs';
 import { readFile, writeFile, mkdir, copyFile, rename, rm, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -32,6 +32,20 @@ export async function importCatalog(root, dataRoot, manifestFile) {
   for (const entry of pending) {
     if (!/^[a-z0-9-]+$/.test(entry.id) || !/^[a-f0-9]{64}$/.test(entry.sha256))
       throw new Error('Invalid import identity');
+    if (entry.action && entry.action !== 'add' && entry.action !== 'remove')
+      throw new Error('Invalid catalog action');
+    if (entry.action === 'remove') {
+      const index = next.apps.findIndex(app => app.package_name === entry.package_name);
+      if (index >= 0) {
+        const app = next.apps[index];
+        if (app.sha256 !== entry.sha256) throw new Error('Removal APK identity mismatch');
+        if (next.trash.some(item => item.package_name === app.package_name))
+          throw new Error('Removal trash collision');
+        next.trash.push(next.apps.splice(index, 1)[0]);
+      }
+      next.applied_imports.push(entry.id);
+      continue;
+    }
     const exists = [...next.apps, ...next.trash].some(app => app.package_name === entry.package_name);
     if (!exists) {
       const app = bundled.find(app => app.package_name === entry.package_name && app.sha256 === entry.sha256);
